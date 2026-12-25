@@ -69,6 +69,7 @@ _bootstrap_venv_site_packages()
 
 from samsungtvws import SamsungTVWS  # noqa: E402
 from samsungtvws import exceptions as tv_exceptions  # noqa: E402
+from samsungtvws.remote import RemoteControlCommand  # noqa: E402
 
 
 def setup_logger() -> logging.Logger:
@@ -592,6 +593,7 @@ class TVManager:
         self.manual_disconnect = False
         self.last_error: str | None = None
         self._last_connect_attempt = 0.0
+        self._last_st_audio_poll = 0.0
 
     def has_token(self) -> bool:
         return _is_nonempty_file(self.token_file)
@@ -995,6 +997,18 @@ class TVManager:
         logger.info("ACTION text=%r ok=%s err=%s", text, ok, err)
         return ok, err
 
+    def send_text_live(self, text: str) -> tuple[bool, str | None]:
+        """Replace active TV IME text live without calling end_text()."""
+        ok, err = self._send_with_retry("send_text_live", lambda tv: tv.send_text(text))
+        logger.info("ACTION text_live=%r ok=%s err=%s", text, ok, err)
+        return ok, err
+
+    def commit_text(self) -> tuple[bool, str | None]:
+        """Finish/commit an active live text input session on the TV."""
+        ok, err = self._send_with_retry("commit_text", lambda tv: tv.end_text())
+        logger.info("ACTION text_commit ok=%s err=%s", ok, err)
+        return ok, err
+
     def move_cursor(self, dx: int, dy: int) -> tuple[bool, str | None]:
         with self._lock:
             if self.manual_disconnect:
@@ -1012,6 +1026,35 @@ class TVManager:
                 return True, None
             except Exception as exc:
                 self.last_error = f"move_cursor failed: {exc}"
+                self._close_locked()
+                return False, self.last_error
+
+    def mouse_action(self, cmd: str) -> tuple[bool, str | None]:
+        """Send a ProcessMouseDevice action (LeftPress, LeftRelease, LeftClick, RightClick)."""
+        with self._lock:
+            if self.manual_disconnect:
+                return False, "Disconnected — click your TV pill to reconnect"
+            if not self._ensure_connected_locked(force=False, allow_pair=False):
+                return False, self.last_error or (
+                    "Not paired yet — click 'Pair TV' and allow on TV"
+                    if not self.has_token()
+                    else "TV is offline"
+                )
+            assert self._tv is not None
+            try:
+                self._tv._ws_send(
+                    RemoteControlCommand(
+                        {
+                            "Cmd": cmd,
+                            "TypeOfRemote": "ProcessMouseDevice",
+                        }
+                    ),
+                    key_press_delay=0,
+                )
+                self.last_error = None
+                return True, None
+            except Exception as exc:
+                self.last_error = f"mouse_action({cmd}) failed: {exc}"
                 self._close_locked()
                 return False, self.last_error
 
@@ -1039,11 +1082,27 @@ class TVManager:
         logger.info("ACTION power=toggle method=smartthings ok=%s msg=%s", ok_st, msg_st)
         return ok_st, None if ok_st else msg_st
 
+    def get_active_app(self) -> str | None:
+        """Return the name of the currently visible app on the TV (local REST, no cloud)."""
+        if not self.connected:
+            return None
+        entries = [{**e, "hidden": False} for e in load_app_catalog()]
+        apps = probe_installed_apps(self.host, catalog=entries, timeout=0.8)
+        for app in apps:
+            if app.get("visible"):
+                return str(app.get("name") or "")
+        return None
+
     def get_audio_state(self) -> tuple[int | None, bool | None, str]:
-        """Prefer live local UPnP volume/mute (no cloud cache); fallback to SmartThings."""
+        """Prefer live local UPnP volume/mute (no cloud cache); rate-limit SmartThings fallback."""
         volume, muted = get_upnp_audio_state(self.host)
         if volume is not None or muted is not None:
             return volume, muted, "upnp"
+        # When TV is in standby/off, avoid hammering SmartThings (rate limit: 10 req/min)
+        now = time.monotonic()
+        if (now - self._last_st_audio_poll) < 60.0:
+            return None, None, ""
+        self._last_st_audio_poll = now
         st_vol, st_mute, _ts = get_smartthings_audio_state()
         if st_vol is not None or st_mute is not None:
             return st_vol, st_mute, "smartthings"

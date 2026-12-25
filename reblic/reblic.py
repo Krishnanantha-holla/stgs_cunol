@@ -8,6 +8,7 @@ import math
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -29,10 +30,7 @@ from tv_client import (  # noqa: E402
     LOG_FILE,
     TVManager,
     friendly_error,
-    load_app_catalog,
     logger,
-    probe_installed_apps,
-    save_app_catalog,
 )
 
 APP_CSS = """
@@ -473,6 +471,11 @@ scale.muted slider {
   border-radius: 20px;
 }
 
+.focus-mode-pad.dragging {
+  border-color: rgba(129, 140, 248, 0.85);
+  background-image: linear-gradient(180deg, #161c2e, #0e1220);
+}
+
 .focus-mode-title {
   font-size: 16px;
   font-weight: 700;
@@ -501,6 +504,25 @@ scale.muted slider {
 
 .exit-pill:hover {
   background-color: rgba(239, 68, 68, 0.28);
+}
+
+.numpad-btn {
+  background-color: #191d29;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 12px;
+  color: #f3f5f9;
+  min-height: 40px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.numpad-btn:hover {
+  background-color: #232838;
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.numpad-btn:active {
+  background-color: #3b82f6;
 }
 
 .muted {
@@ -846,8 +868,15 @@ class TrackpadModeWindow(Adw.Window):
         )
         self.parent_win = parent
         self.typing_mode = False
+        self._live_text = ""
         self._last_motion_x: float | None = None
         self._last_motion_y: float | None = None
+        self._left_down = False
+        self._is_dragging = False
+        self._drag_dist = 0.0
+        self._scroll_accum_x = 0.0
+        self._scroll_accum_y = 0.0
+        self._last_scroll_ts = 0.0
 
         toolbar = Adw.ToolbarView()
         header = Adw.HeaderBar()
@@ -866,7 +895,13 @@ class TrackpadModeWindow(Adw.Window):
         self.speed_btn.connect("clicked", lambda _b: self._cycle_speed())
         header.pack_start(self.speed_btn)
 
-        exit_btn = Gtk.Button(label="Exit  (Esc)")
+        paste_btn = Gtk.Button(label="Paste")
+        paste_btn.add_css_class("top-btn")
+        paste_btn.set_tooltip_text("Paste laptop clipboard directly to TV (Ctrl+V)")
+        paste_btn.connect("clicked", lambda _b: self._paste_from_clipboard())
+        header.pack_start(paste_btn)
+
+        exit_btn = Gtk.Button(label="Exit  (Ctrl+Esc)")
         exit_btn.add_css_class("exit-pill")
         exit_btn.connect("clicked", lambda _b: self.close())
         header.pack_end(exit_btn)
@@ -895,7 +930,7 @@ class TrackpadModeWindow(Adw.Window):
         )
         self.status_lbl.add_css_class("muted")
         hint = Gtk.Label(
-            label="Scroll: ↑/↓  ·  Tab: Nav/Typing  ·  Ctrl+V: Paste  ·  Esc: Exit",
+            label="Hold & move: Drag  ·  2-finger / Wheel: Scroll  ·  Ctrl+V: Paste  ·  Esc: Back  ·  Ctrl+Esc: Exit",
             wrap=True,
             justify=Gtk.Justification.CENTER,
         )
@@ -907,30 +942,18 @@ class TrackpadModeWindow(Adw.Window):
         self.pad.append(center)
         body.append(self.pad)
 
-        # Text input bar inside Trackpad Mode (Enter sends text when focused)
-        text_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.text_entry = Gtk.Entry()
-        self.text_entry.set_placeholder_text("Type or paste text to send to TV…")
-        self.text_entry.set_hexpand(True)
-        self.text_entry.add_css_class("text-entry")
-        self.text_entry.connect("activate", self._on_send_text)
-        send_btn = Gtk.Button(label="Send")
-        send_btn.add_css_class("send-btn")
-        send_btn.connect("clicked", self._on_send_text)
-        text_row.append(self.text_entry)
-        text_row.append(send_btn)
-        body.append(text_row)
-
         # Hover motion sends relative cursor deltas immediately (no drag hold required)
         motion = Gtk.EventControllerMotion()
         motion.connect("motion", self._on_motion)
         motion.connect("leave", self._on_leave)
         self.pad.add_controller(motion)
 
-        # Left click -> OK (KEY_ENTER)
+        # Left button press/release supports both Click (-> OK) and Drag (LeftPress + Move + LeftRelease)
         left_click = Gtk.GestureClick()
         left_click.set_button(1)
-        left_click.connect("pressed", self._on_left_click)
+        left_click.connect("pressed", self._on_left_pressed)
+        left_click.connect("released", self._on_left_released)
+        left_click.connect("stopped", self._on_left_stopped)
         self.pad.add_controller(left_click)
 
         # Right click -> Back (KEY_RETURN)
@@ -939,9 +962,10 @@ class TrackpadModeWindow(Adw.Window):
         right_click.connect("pressed", self._on_right_click)
         self.pad.add_controller(right_click)
 
-        # Scroll -> Up / Down
-        scroll = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.VERTICAL)
+        # Smooth 2-finger touchpad + discrete mouse wheel scroll (vertical & horizontal)
+        scroll = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.BOTH_AXES)
         scroll.connect("scroll", self._on_scroll)
+        scroll.connect("scroll-end", self._on_scroll_end)
         self.pad.add_controller(scroll)
 
         # Keyboard controller for Esc exit + Nav/Typing forwarding
@@ -968,8 +992,11 @@ class TrackpadModeWindow(Adw.Window):
         self.typing_mode = not self.typing_mode
         if self.typing_mode:
             self.mode_btn.set_label("Typing Mode")
-            self.status_lbl.set_text("Typing goes directly to TV · Press Tab for Nav · Esc to Exit")
+            self.status_lbl.set_text("Typing reflects live on TV · Tab: Nav · Esc: Exit")
         else:
+            if self._live_text:
+                self._live_text = ""
+                threading.Thread(target=self.parent_win.tv.commit_text, daemon=True).start()
             self.mode_btn.set_label("Nav Mode")
             self.status_lbl.set_text("Move cursor freely · Left click OK · Right click Back")
 
@@ -982,29 +1009,98 @@ class TrackpadModeWindow(Adw.Window):
         dy = y - self._last_motion_y
         self._last_motion_x = x
         self._last_motion_y = y
+        if self._left_down:
+            self._drag_dist += math.hypot(dx, dy)
+            if not self._is_dragging and self._drag_dist >= 5.0:
+                self._is_dragging = True
+                self.pad.add_css_class("dragging")
+                self.status_lbl.set_text("Dragging… release to drop")
+                threading.Thread(
+                    target=lambda: self.parent_win.tv.mouse_action("LeftPress"),
+                    daemon=True,
+                ).start()
         self.parent_win._queue_cursor_delta(dx, dy)
 
     def _on_leave(self, _ctrl: Gtk.EventControllerMotion) -> None:
         self._last_motion_x = None
         self._last_motion_y = None
 
-    def _on_left_click(self, _g: Gtk.GestureClick, _n: int, _x: float, _y: float) -> None:
+    def _on_left_pressed(self, _g: Gtk.GestureClick, _n: int, _x: float, _y: float) -> None:
         self.set_focus(None)
-        self.status_lbl.set_text("Click → OK")
-        self.parent_win._send_key("KEY_ENTER")
+        self._left_down = True
+        self._is_dragging = False
+        self._drag_dist = 0.0
+
+    def _on_left_released(self, _g: Gtk.GestureClick, _n: int, _x: float, _y: float) -> None:
+        if self._is_dragging:
+            self._end_drag()
+        elif self._left_down:
+            self._left_down = False
+            self.status_lbl.set_text("Click → OK")
+            self.parent_win._send_key("KEY_ENTER")
+
+    def _on_left_stopped(self, _g: Gtk.GestureClick) -> None:
+        if self._is_dragging:
+            self._end_drag()
+        self._left_down = False
+
+    def _end_drag(self) -> None:
+        self._left_down = False
+        self._is_dragging = False
+        self.pad.remove_css_class("dragging")
+        self.status_lbl.set_text("Dropped")
+        threading.Thread(
+            target=lambda: self.parent_win.tv.mouse_action("LeftRelease"),
+            daemon=True,
+        ).start()
 
     def _on_right_click(self, _g: Gtk.GestureClick, _n: int, _x: float, _y: float) -> None:
         self.set_focus(None)
         self.status_lbl.set_text("Right click → Back")
         self.parent_win._send_key("KEY_RETURN")
 
-    def _on_scroll(self, _ctrl: Gtk.EventControllerScroll, _dx: float, dy: float) -> bool:
-        if dy > 0.1:
-            self.parent_win._send_key("KEY_DOWN")
-            self.status_lbl.set_text("Scroll → Down")
-        elif dy < -0.1:
-            self.parent_win._send_key("KEY_UP")
-            self.status_lbl.set_text("Scroll → Up")
+    def _on_scroll_end(self, _ctrl: Gtk.EventControllerScroll) -> None:
+        self._scroll_accum_x = 0.0
+        self._scroll_accum_y = 0.0
+
+    def _on_scroll(self, ctrl: Gtk.EventControllerScroll, dx: float, dy: float) -> bool:
+        unit = ctrl.get_unit()
+        now = time.monotonic()
+        is_surface = unit == Gdk.ScrollUnit.SURFACE
+
+        # Discrete mouse wheel ticks fire immediately; 2-finger smooth scroll accumulates deltas
+        threshold = 18.0 if is_surface else 0.8
+        self._scroll_accum_x += dx
+        self._scroll_accum_y += dy
+
+        if is_surface and (now - self._last_scroll_ts) < 0.08:
+            return True
+
+        key_to_send: str | None = None
+        label = ""
+        if abs(self._scroll_accum_y) >= abs(self._scroll_accum_x):
+            if self._scroll_accum_y >= threshold:
+                key_to_send, label = "KEY_DOWN", "Scroll → Down"
+                self._scroll_accum_y -= threshold
+                self._scroll_accum_x = 0.0
+            elif self._scroll_accum_y <= -threshold:
+                key_to_send, label = "KEY_UP", "Scroll → Up"
+                self._scroll_accum_y += threshold
+                self._scroll_accum_x = 0.0
+        else:
+            if self._scroll_accum_x >= threshold:
+                key_to_send, label = "KEY_RIGHT", "Scroll → Right"
+                self._scroll_accum_x -= threshold
+                self._scroll_accum_y = 0.0
+            elif self._scroll_accum_x <= -threshold:
+                key_to_send, label = "KEY_LEFT", "Scroll → Left"
+                self._scroll_accum_x += threshold
+                self._scroll_accum_y = 0.0
+
+        if key_to_send:
+            self._last_scroll_ts = now
+            self.status_lbl.set_text(label)
+            self.parent_win._send_key(key_to_send)
         return True
 
     def _paste_from_clipboard(self) -> None:
@@ -1013,6 +1109,15 @@ class TrackpadModeWindow(Adw.Window):
             return
         clipboard = display.get_clipboard()
         clipboard.read_text_async(None, self._on_clipboard_ready)
+
+    def _push_live_text(self, text: str) -> None:
+        def worker() -> None:
+            ok, err = self.parent_win.tv.send_text_live(text)
+            if not ok:
+                msg = friendly_error(err, "Couldn't send text to your TV.")
+                GLib.idle_add(lambda: (self.status_lbl.set_text(msg), False)[1])
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def _on_clipboard_ready(self, clipboard: Gdk.Clipboard, result: Any) -> None:
         try:
@@ -1027,6 +1132,13 @@ class TrackpadModeWindow(Adw.Window):
         preview = text.replace("\n", " ")
         if len(preview) > 28:
             preview = preview[:28] + "…"
+
+        if self.typing_mode:
+            self._live_text += text
+            self.status_lbl.set_text(f"Live → {self._live_text[-36:]}")
+            self._push_live_text(self._live_text)
+            return
+
         self.status_lbl.set_text(f"Pasting → {preview}")
 
         def worker() -> None:
@@ -1039,50 +1151,24 @@ class TrackpadModeWindow(Adw.Window):
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _on_send_text(self, _widget: Gtk.Widget) -> None:
-        text = self.text_entry.get_text()
-        if not text:
-            return
-        preview = text.replace("\n", " ")
-        if len(preview) > 28:
-            preview = preview[:28] + "…"
-        self.status_lbl.set_text(f"Sending → {preview}")
-
-        def worker() -> None:
-            ok, err = self.parent_win.tv.send_text(text)
-            if ok:
-                GLib.idle_add(self._after_text_sent, preview)
-            else:
-                msg = friendly_error(err, "Couldn't send text to your TV.")
-                GLib.idle_add(lambda: (self.status_lbl.set_text(msg), False)[1])
-
-        threading.Thread(target=worker, daemon=True).start()
-
-    def _after_text_sent(self, preview: str) -> bool:
-        self.text_entry.set_text("")
-        self.status_lbl.set_text(f"Sent → {preview}")
-        self.set_focus(None)
-        return False
-
     def _on_key_pressed(
         self, _ctrl: Gtk.EventControllerKey, keyval: int, _keycode: int, state: Gdk.ModifierType
     ) -> bool:
-        # When typing inside the textbox, let normal editing/Enter/Ctrl+V work
-        focus = self.get_focus()
-        if isinstance(focus, (Gtk.Entry, Gtk.Text, Gtk.Editable)):
-            if keyval == Gdk.KEY_Escape:
-                self.set_focus(None)
-                return True
-            if keyval in (Gdk.KEY_q, Gdk.KEY_Q) and (state & Gdk.ModifierType.CONTROL_MASK):
-                self.close()
-                return True
-            return False
-
-        # Esc or Ctrl+Q exits Trackpad Mode
-        if keyval == Gdk.KEY_Escape or (
-            keyval in (Gdk.KEY_q, Gdk.KEY_Q) and (state & Gdk.ModifierType.CONTROL_MASK)
+        # Ctrl+Esc or Ctrl+Q exits Trackpad Mode (commit any live text first)
+        ctrl_held = bool(state & Gdk.ModifierType.CONTROL_MASK)
+        if (keyval == Gdk.KEY_Escape and ctrl_held) or (
+            keyval in (Gdk.KEY_q, Gdk.KEY_Q) and ctrl_held
         ):
+            if self._live_text:
+                self._live_text = ""
+                threading.Thread(target=self.parent_win.tv.commit_text, daemon=True).start()
             self.close()
+            return True
+
+        # Plain Esc acts as Back (KEY_RETURN) on the TV
+        if keyval == Gdk.KEY_Escape:
+            self.status_lbl.set_text("Key → Back")
+            self.parent_win._send_key("KEY_RETURN")
             return True
 
         # Ctrl+V / Ctrl+Shift+V pastes laptop clipboard directly to TV
@@ -1096,32 +1182,38 @@ class TrackpadModeWindow(Adw.Window):
 
         if self.typing_mode:
             if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
-                if self.text_entry.get_text():
-                    self._on_send_text(self.text_entry)
+                if self._live_text:
+                    self._live_text = ""
+                    self.status_lbl.set_text("Committed text to TV")
+                    threading.Thread(target=self.parent_win.tv.commit_text, daemon=True).start()
                 else:
                     self.status_lbl.set_text("Key → OK")
                     self.parent_win._send_key("KEY_ENTER")
                 return True
             if keyval == Gdk.KEY_BackSpace:
-                cur = self.text_entry.get_text()
-                if cur:
-                    self.text_entry.set_text(cur[:-1])
-                    self.status_lbl.set_text(f"Typing → {cur[:-1] or '(empty)'}")
+                if self._live_text:
+                    self._live_text = self._live_text[:-1]
+                    self.status_lbl.set_text(
+                        f"Live → {self._live_text[-36:]}" if self._live_text else "Live → (cleared)"
+                    )
+                    if self._live_text:
+                        self._push_live_text(self._live_text)
+                    else:
+                        threading.Thread(target=self.parent_win.tv.commit_text, daemon=True).start()
                 else:
                     self.status_lbl.set_text("Key → Back")
                     self.parent_win._send_key("KEY_RETURN")
                 return True
             uni = Gdk.keyval_to_unicode(keyval)
             if uni >= 32:
-                ch = chr(uni)
-                updated = self.text_entry.get_text() + ch
-                self.text_entry.set_text(updated)
-                self.status_lbl.set_text(f"Typing → {updated}  (Enter to send)")
+                self._live_text += chr(uni)
+                self.status_lbl.set_text(f"Live → {self._live_text[-36:]}")
+                self._push_live_text(self._live_text)
                 return True
             return False
 
-        # Left click returns focus to the trackpad so Enter controls the TV again
-        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+        # Left click returns focus to the trackpad so Enter / Space controls the TV again
+        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_space, Gdk.KEY_KP_Space):
             self.status_lbl.set_text("Key → OK")
             self.parent_win._send_key("KEY_ENTER")
             return True
@@ -1156,13 +1248,13 @@ class ReblicWindow(Adw.ApplicationWindow):
             resizable=False,
         )
         self.tv = tv
-        self._sensitivity = 3.0
+        self._sensitivity = 1.0
         self._vol_timer_id: int | None = None
         self._audio_sync_timer_id: int | None = None
         self._suppress_vol_signal = False
         self._current_volume: int | None = None
         self._muted = False
-        self._apps_host = ""
+        self._active_app: str | None = None
         self._trackpad_mode_win: TrackpadModeWindow | None = None
         self._drag_last_x = 0.0
         self._drag_last_y = 0.0
@@ -1187,12 +1279,12 @@ class ReblicWindow(Adw.ApplicationWindow):
 
         self.update_status_ui()
 
-        # Startup metadata, silent connection check, live UPnP audio sync, and TV app probe
+        # Startup metadata, silent connection check, live UPnP audio sync, and active app check
         threading.Thread(target=self._startup_connect, daemon=True).start()
         threading.Thread(target=self._fetch_audio_state, daemon=True).start()
-        threading.Thread(target=self._sync_apps_worker, daemon=True).start()
         self._monitor_id = GLib.timeout_add_seconds(5, self._poll_status)
         self._audio_poll_id = GLib.timeout_add_seconds(3, self._poll_audio_state)
+        self._app_poll_id = GLib.timeout_add_seconds(8, self._poll_active_app)
 
     def _build_header(self) -> Adw.HeaderBar:
         header = Adw.HeaderBar()
@@ -1226,7 +1318,7 @@ class ReblicWindow(Adw.ApplicationWindow):
 
         power_btn = Gtk.Button(label="⏻")
         power_btn.add_css_class("power-btn")
-        power_btn.set_tooltip_text("Power Toggle")
+        power_btn.set_tooltip_text("Power Toggle (P)")
         power_btn.connect("clicked", lambda _b: self._run_power())
 
         home_btn = Gtk.Button(label="⌂")
@@ -1254,7 +1346,6 @@ class ReblicWindow(Adw.ApplicationWindow):
         root.append(self._build_volume_card())
         root.append(self._build_trackpad_card())
         root.append(self._build_text_card())
-        root.append(self._build_apps_card())
 
         hint = Gtk.Label(
             label="↑↓←→ Navigate  ·  Enter OK  ·  Esc Back  ·  +/− Vol  ·  M Mute  ·  H Home",
@@ -1268,7 +1359,12 @@ class ReblicWindow(Adw.ApplicationWindow):
         return scroll
 
     def _build_nav_card(self) -> Gtk.Box:
-        card, _header = _make_card("Navigation")
+        card, header = _make_card("Navigation")
+        num_toggle = Gtk.ToggleButton(label="123")
+        num_toggle.add_css_class("sync-btn")
+        num_toggle.set_tooltip_text("Toggle number pad (or type 0–9 on keyboard)")
+        header.append(num_toggle)
+
         wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         wrap.set_halign(Gtk.Align.FILL)
 
@@ -1307,6 +1403,27 @@ class ReblicWindow(Adw.ApplicationWindow):
             b.connect("clicked", lambda _w, k=key: self._send_key(k))
             nav_row.append(b)
         wrap.append(nav_row)
+
+        # Collapsible Numpad (1-9, 0, Ch-/Ch+)
+        num_revealer = Gtk.Revealer()
+        num_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+        num_revealer.set_reveal_child(False)
+        num_grid = Gtk.Grid(row_spacing=8, column_spacing=8, column_homogeneous=True)
+        num_grid.set_margin_top(4)
+        keys = [
+            ("1", "KEY_1"), ("2", "KEY_2"), ("3", "KEY_3"),
+            ("4", "KEY_4"), ("5", "KEY_5"), ("6", "KEY_6"),
+            ("7", "KEY_7"), ("8", "KEY_8"), ("9", "KEY_9"),
+            ("Ch −", "KEY_CHDOWN"), ("0", "KEY_0"), ("Ch +", "KEY_CHUP"),
+        ]
+        for idx, (label, tv_key) in enumerate(keys):
+            nb = Gtk.Button(label=label)
+            nb.add_css_class("numpad-btn")
+            nb.connect("clicked", lambda _w, k=tv_key: self._send_key(k))
+            num_grid.attach(nb, idx % 3, idx // 3, 1, 1)
+        num_revealer.set_child(num_grid)
+        num_toggle.connect("toggled", lambda btn: num_revealer.set_reveal_child(btn.get_active()))
+        wrap.append(num_revealer)
 
         card.append(wrap)
         return card
@@ -1370,7 +1487,7 @@ class ReblicWindow(Adw.ApplicationWindow):
         card, header = _make_card("Trackpad")
         sens_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         self._sens_btns: list[Gtk.Button] = []
-        for label, val in (("1.5×", 1.5), ("3×", 3.0), ("5×", 5.0)):
+        for label, val in (("1×", 1.0), ("3×", 3.0), ("5×", 5.0)):
             sb = Gtk.Button(label=label)
             sb.add_css_class("seg-btn")
             if val == self._sensitivity:
@@ -1397,7 +1514,7 @@ class ReblicWindow(Adw.ApplicationWindow):
         inner.set_vexpand(True)
         t1 = Gtk.Label(label="Drag to move cursor")
         t1.add_css_class("muted")
-        t2 = Gtk.Label(label="Click / tap to select")
+        t2 = Gtk.Label(label="Click: OK  ·  Right click: Back  ·  Scroll: 2-finger / Wheel")
         t2.add_css_class("shortcut-hint")
         inner.append(t1)
         inner.append(t2)
@@ -1409,8 +1526,96 @@ class ReblicWindow(Adw.ApplicationWindow):
         drag.connect("drag-end", self._on_drag_end)
         self.trackpad.add_controller(drag)
 
+        # Right click -> Back on compact trackpad
+        rc = Gtk.GestureClick()
+        rc.set_button(3)
+        rc.connect("pressed", lambda _g, _n, _x, _y: self._send_key("KEY_RETURN"))
+        self.trackpad.add_controller(rc)
+
+        # Smooth 2-finger touchpad + mouse wheel scroll on compact trackpad
+        self._mini_scroll_x = 0.0
+        self._mini_scroll_y = 0.0
+        self._mini_scroll_ts = 0.0
+        mini_scroll = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.BOTH_AXES)
+        mini_scroll.connect("scroll", self._on_mini_scroll)
+        mini_scroll.connect("scroll-end", self._on_mini_scroll_end)
+        self.trackpad.add_controller(mini_scroll)
+
         card.append(self.trackpad)
+
+        # Quick compact trackpad actions: OK, Back, Paste clipboard
+        tp_actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, homogeneous=True)
+        for label, cb, tip in (
+            ("Click / OK", lambda _b: self._send_key("KEY_ENTER"), "Left click / OK"),
+            ("Back", lambda _b: self._send_key("KEY_RETURN"), "Right click / Back"),
+            ("Paste", lambda _b: self._paste_clipboard_to_tv(), "Paste laptop clipboard to TV"),
+        ):
+            ab = Gtk.Button(label=label)
+            ab.add_css_class("pill-btn")
+            ab.set_tooltip_text(tip)
+            ab.connect("clicked", cb)
+            tp_actions.append(ab)
+        card.append(tp_actions)
         return card
+
+    def _on_mini_scroll_end(self, _ctrl: Gtk.EventControllerScroll) -> None:
+        self._mini_scroll_x = 0.0
+        self._mini_scroll_y = 0.0
+
+    def _on_mini_scroll(self, ctrl: Gtk.EventControllerScroll, dx: float, dy: float) -> bool:
+        unit = ctrl.get_unit()
+        now = time.monotonic()
+        is_surface = unit == Gdk.ScrollUnit.SURFACE
+        threshold = 18.0 if is_surface else 0.8
+        self._mini_scroll_x += dx
+        self._mini_scroll_y += dy
+        if is_surface and (now - self._mini_scroll_ts) < 0.08:
+            return True
+        key_to_send: str | None = None
+        if abs(self._mini_scroll_y) >= abs(self._mini_scroll_x):
+            if self._mini_scroll_y >= threshold:
+                key_to_send = "KEY_DOWN"
+                self._mini_scroll_y -= threshold
+                self._mini_scroll_x = 0.0
+            elif self._mini_scroll_y <= -threshold:
+                key_to_send = "KEY_UP"
+                self._mini_scroll_y += threshold
+                self._mini_scroll_x = 0.0
+        else:
+            if self._mini_scroll_x >= threshold:
+                key_to_send = "KEY_RIGHT"
+                self._mini_scroll_x -= threshold
+                self._mini_scroll_y = 0.0
+            elif self._mini_scroll_x <= -threshold:
+                key_to_send = "KEY_LEFT"
+                self._mini_scroll_x += threshold
+                self._mini_scroll_y = 0.0
+        if key_to_send:
+            self._mini_scroll_ts = now
+            self._send_key(key_to_send)
+        return True
+
+    def _paste_clipboard_to_tv(self) -> None:
+        display = Gdk.Display.get_default()
+        if display is None:
+            return
+        display.get_clipboard().read_text_async(None, self._on_mini_clipboard_ready)
+
+    def _on_mini_clipboard_ready(self, clipboard: Gdk.Clipboard, result: Any) -> None:
+        try:
+            text = clipboard.read_text_finish(result)
+        except Exception:
+            self.show_toast("Couldn't read clipboard")
+            return
+        if not text:
+            self.show_toast("Clipboard is empty")
+            return
+
+        def worker() -> None:
+            ok, err = self.tv.send_text(text)
+            GLib.idle_add(self._after_cmd, ok, err, "Pasted text to TV")
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def _build_text_card(self) -> Gtk.Box:
         card, _header = _make_card("Text Input")
@@ -1427,218 +1632,6 @@ class ReblicWindow(Adw.ApplicationWindow):
         row.append(send_btn)
         card.append(row)
         return card
-
-    def _build_apps_card(self) -> Gtk.Box:
-        card, header = _make_card("Quick Apps")
-        manage_btn = Gtk.Button(label="Manage")
-        manage_btn.add_css_class("sync-btn")
-        manage_btn.set_tooltip_text("Show, hide, or check installed TV apps")
-        manage_btn.connect("clicked", lambda _b: self._open_manage_apps_dialog())
-        header.append(manage_btn)
-
-        self.sync_apps_btn = Gtk.Button(label="↻  Sync")
-        self.sync_apps_btn.add_css_class("sync-btn")
-        self.sync_apps_btn.set_tooltip_text("Re-check which apps are installed on this TV")
-        self.sync_apps_btn.connect("clicked", lambda _b: self._trigger_app_sync())
-        header.append(self.sync_apps_btn)
-
-        self.apps_grid = Gtk.Grid(row_spacing=8, column_spacing=8, column_homogeneous=True)
-        card.append(self.apps_grid)
-
-        initial = [e for e in load_app_catalog() if not e.get("hidden")]
-        self._render_apps(initial)
-        return card
-
-    def _open_manage_apps_dialog(self) -> None:
-        dlg = Adw.Window(
-            title="Manage Apps",
-            transient_for=self,
-            modal=True,
-            default_width=390,
-            default_height=460,
-        )
-        toolbar = Adw.ToolbarView()
-        toolbar.add_top_bar(Adw.HeaderBar())
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        body.set_margin_top(14)
-        body.set_margin_bottom(14)
-        body.set_margin_start(14)
-        body.set_margin_end(14)
-
-        sub = Gtk.Label(
-            label="Toggle which apps appear in Quick Apps (no App IDs needed).",
-            xalign=0.0,
-            wrap=True,
-        )
-        sub.add_css_class("muted")
-        body.append(sub)
-
-        scroll = Gtk.ScrolledWindow()
-        scroll.set_vexpand(True)
-        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        scroll.set_child(list_box)
-        body.append(scroll)
-
-        catalog = load_app_catalog()
-
-        def _render_rows(installed_ids: set[str] | None = None) -> None:
-            while True:
-                child = list_box.get_first_child()
-                if child is None:
-                    break
-                list_box.remove(child)
-
-            for entry in catalog:
-                app_id = str(entry.get("app_id") or "")
-                row_card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-                row_card.add_css_class("device-card")
-
-                badge = Gtk.Label(label=str(entry.get("short") or entry["name"][:2].upper()))
-                badge.set_size_request(34, 34)
-                badge.set_valign(Gtk.Align.CENTER)
-                badge.add_css_class("app-badge")
-                badge.add_css_class(str(entry.get("css") or "app-at"))
-                row_card.append(badge)
-
-                meta = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-                meta.set_hexpand(True)
-                meta.set_valign(Gtk.Align.CENTER)
-                nm = Gtk.Label(label=str(entry.get("name") or app_id), xalign=0.0)
-                meta.append(nm)
-
-                if installed_ids is not None:
-                    pill = Gtk.Label(
-                        label="Installed" if app_id in installed_ids else "Not detected",
-                        xalign=0.0,
-                    )
-                    pill.set_halign(Gtk.Align.START)
-                    pill.add_css_class("mini-pill")
-                    if app_id in installed_ids:
-                        pill.add_css_class("on")
-                    meta.append(pill)
-                row_card.append(meta)
-
-                sw = Gtk.Switch()
-                sw.set_valign(Gtk.Align.CENTER)
-                sw.set_active(not bool(entry.get("hidden")))
-
-                def _on_toggle(widget: Gtk.Switch, _pspec: Any, item: dict[str, Any] = entry) -> None:
-                    item["hidden"] = not widget.get_active()
-                    save_app_catalog(catalog)
-                    self._trigger_app_sync()
-
-                sw.connect("notify::active", _on_toggle)
-                row_card.append(sw)
-                list_box.append(row_card)
-
-        _render_rows(None)
-
-        def _probe_worker() -> None:
-            unhidden = [{**e, "hidden": False} for e in catalog]
-            found = probe_installed_apps(self.tv.host, catalog=unhidden)
-            ids = {str(a["app_id"]) for a in found}
-            GLib.idle_add(lambda: (_render_rows(ids), False)[1])
-
-        threading.Thread(target=_probe_worker, daemon=True).start()
-
-        # Keep manual App ID tucked away for advanced users only
-        expander = Gtk.Expander(label="Advanced: Add custom App ID")
-        adv_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        adv_box.set_margin_top(8)
-        name_entry = Gtk.Entry()
-        name_entry.set_placeholder_text("App name")
-        name_entry.add_css_class("text-entry")
-        id_entry = Gtk.Entry()
-        id_entry.set_placeholder_text("Tizen App ID")
-        id_entry.add_css_class("text-entry")
-        save_btn = Gtk.Button(label="Add App")
-        save_btn.add_css_class("send-btn")
-
-        def _do_save(_w: Gtk.Widget) -> None:
-            app_name = name_entry.get_text().strip()
-            app_id = id_entry.get_text().strip()
-            if not app_name or not app_id:
-                return
-            short = "".join(part[0] for part in app_name.split()[:2]).upper() or app_name[:2].upper()
-            catalog[:] = [e for e in catalog if str(e.get("app_id")) != app_id]
-            catalog.append({"name": app_name, "app_id": app_id, "short": short, "css": "app-at"})
-            save_app_catalog(catalog)
-            name_entry.set_text("")
-            id_entry.set_text("")
-            threading.Thread(target=_probe_worker, daemon=True).start()
-            self._trigger_app_sync()
-
-        save_btn.connect("clicked", _do_save)
-        adv_box.append(name_entry)
-        adv_box.append(id_entry)
-        adv_box.append(save_btn)
-        expander.set_child(adv_box)
-        body.append(expander)
-
-        toolbar.set_content(body)
-        dlg.set_content(toolbar)
-        dlg.present()
-
-    def _render_apps(self, apps: list[dict[str, Any]]) -> None:
-        while True:
-            child = self.apps_grid.get_first_child()
-            if child is None:
-                break
-            self.apps_grid.remove(child)
-
-        if not apps:
-            lbl = Gtk.Label(label="No matching apps detected — click Sync or edit ~/.config/reblic/apps.json")
-            lbl.add_css_class("muted")
-            lbl.set_wrap(True)
-            self.apps_grid.attach(lbl, 0, 0, 3, 1)
-            return
-
-        for idx, app_cfg in enumerate(apps):
-            b = Gtk.Button()
-            b.add_css_class("app-btn")
-            if app_cfg.get("running"):
-                b.add_css_class("running")
-                b.set_tooltip_text(f"{app_cfg['name']} (running on TV)")
-            elif app_cfg.get("installed"):
-                b.set_tooltip_text(f"{app_cfg['name']} (installed v{app_cfg.get('version', '')})")
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            box.set_halign(Gtk.Align.CENTER)
-            badge = Gtk.Label(label=str(app_cfg.get("short") or app_cfg["name"][:2].upper()))
-            badge.set_halign(Gtk.Align.CENTER)
-            badge.set_valign(Gtk.Align.CENTER)
-            badge.set_size_request(38, 38)
-            badge.add_css_class("app-badge")
-            badge.add_css_class(str(app_cfg.get("css") or "app-at"))
-            name = Gtk.Label(label=str(app_cfg["name"]))
-            box.append(badge)
-            box.append(name)
-            b.set_child(box)
-            b.connect(
-                "clicked",
-                lambda _w, cfg=app_cfg: self._launch_app(str(cfg["name"]), str(cfg["app_id"])),
-            )
-            self.apps_grid.attach(b, idx % 3, idx // 3, 1, 1)
-
-    def _trigger_app_sync(self) -> None:
-        self.sync_apps_btn.set_sensitive(False)
-        self.sync_apps_btn.set_label("Syncing…")
-        threading.Thread(target=self._sync_apps_worker, args=(True,), daemon=True).start()
-
-    def _sync_apps_worker(self, notify: bool = False) -> None:
-        installed = probe_installed_apps(self.tv.host)
-        GLib.idle_add(self._on_apps_synced, installed, notify)
-
-    def _on_apps_synced(self, installed: list[dict[str, Any]], notify: bool) -> bool:
-        self.sync_apps_btn.set_sensitive(True)
-        self.sync_apps_btn.set_label("↻  Sync")
-        if installed:
-            self._render_apps(installed)
-            if notify:
-                self.show_toast(f"Synced {len(installed)} installed apps from TV")
-        elif notify:
-            self.show_toast("Could not detect installed apps (TV unreachable?)")
-        return False
 
     def show_toast(self, message: str) -> None:
         toast = Adw.Toast.new(message)
@@ -1657,18 +1650,44 @@ class ReblicWindow(Adw.ApplicationWindow):
             self.pair_btn.set_visible(True)
         elif self.tv.connected:
             self.status_dot.add_css_class("connected")
-            self.status_lbl.set_text(f"{label}")
+            if self._active_app:
+                self.status_lbl.set_text(f"{label} · {self._active_app}")
+                self.status_btn.set_tooltip_text(
+                    f"{label} is on {self._active_app} ({self.tv.host}) — click to switch TV"
+                )
+            else:
+                self.status_lbl.set_text(f"{label}")
             self.pair_btn.set_visible(False)
-            if self._apps_host != self.tv.host:
-                self._apps_host = self.tv.host
-                threading.Thread(target=self._sync_apps_worker, daemon=True).start()
         elif self.tv.manual_disconnect:
             self.status_lbl.set_text(f"Disconnected · {label}")
             self.pair_btn.set_visible(False)
         else:
-            self.status_dot.add_css_class("offline")
-            self.status_lbl.set_text(f"Offline · {label}")
+            # Paired TV with ports closed is in standby / powered off
+            self.status_lbl.set_text(f"Power Off · {label}")
+            self.status_btn.set_tooltip_text(
+                f"{label} is powered off (standby) — press Power to turn on"
+            )
             self.pair_btn.set_visible(False)
+
+    def _poll_active_app(self) -> bool:
+        if not self.tv.connected:
+            if self._active_app is not None:
+                self._active_app = None
+                self.update_status_ui()
+            return True
+
+        def worker() -> None:
+            app_name = self.tv.get_active_app()
+            GLib.idle_add(self._apply_active_app, app_name)
+
+        threading.Thread(target=worker, daemon=True).start()
+        return True
+
+    def _apply_active_app(self, app_name: str | None) -> bool:
+        if app_name != self._active_app:
+            self._active_app = app_name
+            self.update_status_ui()
+        return False
 
     def _startup_connect(self) -> None:
         if not self.tv.name or not self.tv.tv_id:
@@ -1811,15 +1830,6 @@ class ReblicWindow(Adw.ApplicationWindow):
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _launch_app(self, name: str, app_id: str) -> None:
-        self.show_toast(f"Launching {name}…")
-
-        def worker() -> None:
-            ok, err = self.tv.run_app(app_id)
-            GLib.idle_add(self._after_cmd, ok, err, f"Launched {name}")
-
-        threading.Thread(target=worker, daemon=True).start()
-
     def _on_send_text(self, _widget: Gtk.Widget) -> None:
         text = self.text_entry.get_text()
         if not text:
@@ -1954,6 +1964,10 @@ class ReblicWindow(Adw.ApplicationWindow):
             self._open_trackpad_mode()
             return True
 
+        if keyval in (Gdk.KEY_p, Gdk.KEY_P):
+            self._run_power()
+            return True
+
         key_map = {
             Gdk.KEY_Up: "KEY_UP",
             Gdk.KEY_Down: "KEY_DOWN",
@@ -1961,6 +1975,8 @@ class ReblicWindow(Adw.ApplicationWindow):
             Gdk.KEY_Right: "KEY_RIGHT",
             Gdk.KEY_Return: "KEY_ENTER",
             Gdk.KEY_KP_Enter: "KEY_ENTER",
+            Gdk.KEY_space: "KEY_ENTER",
+            Gdk.KEY_KP_Space: "KEY_ENTER",
             Gdk.KEY_Escape: "KEY_RETURN",
             Gdk.KEY_BackSpace: "KEY_RETURN",
             Gdk.KEY_plus: "KEY_VOLUP",
@@ -1973,6 +1989,16 @@ class ReblicWindow(Adw.ApplicationWindow):
             Gdk.KEY_M: "KEY_MUTE",
             Gdk.KEY_h: "KEY_HOME",
             Gdk.KEY_H: "KEY_HOME",
+            Gdk.KEY_0: "KEY_0", Gdk.KEY_KP_0: "KEY_0",
+            Gdk.KEY_1: "KEY_1", Gdk.KEY_KP_1: "KEY_1",
+            Gdk.KEY_2: "KEY_2", Gdk.KEY_KP_2: "KEY_2",
+            Gdk.KEY_3: "KEY_3", Gdk.KEY_KP_3: "KEY_3",
+            Gdk.KEY_4: "KEY_4", Gdk.KEY_KP_4: "KEY_4",
+            Gdk.KEY_5: "KEY_5", Gdk.KEY_KP_5: "KEY_5",
+            Gdk.KEY_6: "KEY_6", Gdk.KEY_KP_6: "KEY_6",
+            Gdk.KEY_7: "KEY_7", Gdk.KEY_KP_7: "KEY_7",
+            Gdk.KEY_8: "KEY_8", Gdk.KEY_KP_8: "KEY_8",
+            Gdk.KEY_9: "KEY_9", Gdk.KEY_KP_9: "KEY_9",
         }
         tv_key = key_map.get(keyval)
         if not tv_key:
