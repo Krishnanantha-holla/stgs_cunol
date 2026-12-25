@@ -1,0 +1,1524 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Samsung TV Remote</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%233b82f6' stroke-width='2'%3E%3Crect x='2' y='4' width='20' height='14' rx='2'/%3E%3Cpath d='M8 21h8M12 18v3'/%3E%3C/svg%3E" />
+  <style>
+    :root {
+      --bg: #080a0f;
+      --bg-glow: rgba(56, 139, 253, 0.08);
+      --surface: #12151e;
+      --surface-2: #191d29;
+      --surface-3: #222736;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.15);
+      --text: #f3f5f9;
+      --text-muted: #8b93a7;
+      --accent: #3b82f6;
+      --accent-soft: rgba(59, 130, 246, 0.18);
+      --danger: #ef4444;
+      --danger-soft: rgba(239, 68, 68, 0.16);
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --radius-lg: 24px;
+      --radius-md: 16px;
+      --radius-sm: 12px;
+      --shadow: 0 24px 60px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    }
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", Roboto, sans-serif;
+      background:
+        radial-gradient(circle at 20% 10%, var(--bg-glow), transparent 45%),
+        radial-gradient(circle at 80% 90%, rgba(139, 92, 246, 0.06), transparent 45%),
+        var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      padding: 20px 16px 32px;
+    }
+
+    .app-shell {
+      width: 100%;
+      max-width: 860px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    /* Top Bar */
+    .top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 12px 16px;
+      box-shadow: var(--shadow);
+    }
+
+    .status-pill {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-muted);
+      cursor: pointer;
+      max-width: 260px;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .status-pill:hover {
+      background: rgba(255, 255, 255, 0.08);
+      border-color: var(--border-strong);
+    }
+
+    #statusText {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .pill-chevron {
+      flex-shrink: 0;
+      opacity: 0.6;
+    }
+
+    .status-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--warning);
+      box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.2);
+      transition: background 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .status-pill.connected {
+      color: var(--text);
+    }
+
+    .status-pill.connected .status-dot {
+      background: var(--success);
+      box-shadow: 0 0 10px rgba(34, 197, 94, 0.65), 0 0 0 3px rgba(34, 197, 94, 0.18);
+    }
+
+    .status-pill.offline .status-dot {
+      background: var(--danger);
+      box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.18);
+    }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .icon-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      height: 40px;
+      padding: 0 14px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .icon-btn:hover {
+      background: var(--surface-3);
+      border-color: var(--border-strong);
+    }
+
+    .icon-btn:active,
+    .icon-btn.active-flash {
+      transform: scale(0.95);
+      background: #2b3245;
+    }
+
+    .icon-btn.power {
+      background: var(--danger-soft);
+      border-color: rgba(239, 68, 68, 0.3);
+      color: #fca5a5;
+    }
+
+    .icon-btn.power:hover {
+      background: rgba(239, 68, 68, 0.25);
+      border-color: rgba(239, 68, 68, 0.5);
+    }
+
+    /* Main Grid */
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 16px;
+    }
+
+    @media (min-width: 740px) {
+      .grid {
+        grid-template-columns: 1fr 1fr;
+        align-items: start;
+      }
+    }
+
+    .col {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 18px;
+      box-shadow: var(--shadow);
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+
+    .card-title {
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-muted);
+    }
+
+    /* D-Pad */
+    .dpad-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .dpad {
+      position: relative;
+      width: 216px;
+      height: 216px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 50% 35%, #202636, #141822 72%);
+      border: 1px solid var(--border-strong);
+      box-shadow:
+        inset 0 2px 6px rgba(255, 255, 255, 0.06),
+        inset 0 -10px 20px rgba(0, 0, 0, 0.5),
+        0 14px 32px rgba(0, 0, 0, 0.45);
+    }
+
+    .dpad-btn {
+      position: absolute;
+      width: 56px;
+      height: 56px;
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      border-radius: 50%;
+      transition: color 0.12s ease, background 0.12s ease, transform 0.08s ease;
+    }
+
+    .dpad-btn:hover {
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.05);
+    }
+
+    .dpad-btn:active,
+    .dpad-btn.active-flash {
+      transform: scale(0.92);
+      color: #fff;
+      background: rgba(59, 130, 246, 0.22);
+    }
+
+    .dpad-up { top: 8px; left: 50%; transform: translateX(-50%); }
+    .dpad-up:active, .dpad-up.active-flash { transform: translateX(-50%) scale(0.92); }
+    .dpad-down { bottom: 8px; left: 50%; transform: translateX(-50%); }
+    .dpad-down:active, .dpad-down.active-flash { transform: translateX(-50%) scale(0.92); }
+    .dpad-left { left: 8px; top: 50%; transform: translateY(-50%); }
+    .dpad-left:active, .dpad-left.active-flash { transform: translateY(-50%) scale(0.92); }
+    .dpad-right { right: 8px; top: 50%; transform: translateY(-50%); }
+    .dpad-right:active, .dpad-right.active-flash { transform: translateY(-50%) scale(0.92); }
+
+    .dpad-ok {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 82px;
+      height: 82px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: linear-gradient(160deg, #282f42, #181c28);
+      color: var(--text);
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      cursor: pointer;
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+      transition: transform 0.08s ease, background 0.15s ease;
+    }
+
+    .dpad-ok:hover {
+      background: linear-gradient(160deg, #30384e, #1d2230);
+    }
+
+    .dpad-ok:active,
+    .dpad-ok.active-flash {
+      transform: translate(-50%, -50%) scale(0.94);
+      background: var(--accent);
+      border-color: rgba(255, 255, 255, 0.25);
+    }
+
+    .nav-row {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 10px;
+    }
+
+    .pill-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      height: 44px;
+      border-radius: var(--radius-md);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .pill-btn:hover {
+      background: var(--surface-3);
+      border-color: var(--border-strong);
+    }
+
+    .pill-btn:active,
+    .pill-btn.active-flash {
+      transform: scale(0.96);
+      background: #2b3245;
+    }
+
+    /* Volume & Playback */
+    .vol-controls {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .vol-badge {
+      font-variant-numeric: tabular-nums;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      min-width: 34px;
+      text-align: right;
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--surface-3);
+      outline: none;
+      cursor: pointer;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #fff;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+      border: 2px solid var(--accent);
+      cursor: pointer;
+      transition: transform 0.1s ease;
+    }
+
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.12);
+    }
+
+    .vol-buttons {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .playback-row {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+    }
+
+    /* Trackpad */
+    .trackpad {
+      height: 185px;
+      border-radius: var(--radius-md);
+      background:
+        radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px),
+        linear-gradient(180deg, #161a26, #10131c);
+      background-size: 16px 16px, 100% 100%;
+      border: 1px solid var(--border-strong);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      color: var(--text-muted);
+      font-size: 13px;
+      cursor: crosshair;
+      touch-action: none;
+      position: relative;
+      overflow: hidden;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .trackpad.active {
+      border-color: rgba(59, 130, 246, 0.55);
+      box-shadow: inset 0 0 24px rgba(59, 130, 246, 0.12);
+      color: var(--text);
+    }
+
+    .trackpad-hint {
+      pointer-events: none;
+      opacity: 0.75;
+      font-size: 12px;
+    }
+
+    .seg-group {
+      display: inline-flex;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 2px;
+    }
+
+    .seg-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 9px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+
+    .seg-btn.active {
+      background: var(--surface-3);
+      color: var(--text);
+    }
+
+    /* Text Input */
+    .text-form {
+      display: flex;
+      gap: 8px;
+    }
+
+    .text-input {
+      flex: 1;
+      height: 42px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 0 14px;
+      font-size: 14px;
+      outline: none;
+      user-select: text;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .text-input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+
+    .send-btn {
+      height: 42px;
+      padding: 0 18px;
+      border-radius: var(--radius-sm);
+      border: none;
+      background: var(--accent);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.15s ease, transform 0.08s ease;
+    }
+
+    .send-btn:hover { opacity: 0.92; }
+    .send-btn:active { transform: scale(0.96); }
+
+    /* Apps Grid */
+    .apps-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+    }
+
+    .app-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      border-radius: var(--radius-md);
+      padding: 12px 8px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .app-btn:hover {
+      background: var(--surface-3);
+      border-color: var(--border-strong);
+    }
+
+    .app-btn:active {
+      transform: scale(0.95);
+    }
+
+    .app-badge {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 13px;
+      color: #fff;
+    }
+
+    /* Shortcuts Footer */
+    .shortcuts {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 14px;
+      justify-content: center;
+      font-size: 12px;
+      color: var(--text-muted);
+      padding: 4px 8px;
+    }
+
+    .kbd {
+      display: inline-block;
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      margin-right: 4px;
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%) translateY(16px);
+      background: #1f2535;
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      padding: 10px 16px;
+      border-radius: 999px;
+      font-size: 13px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      z-index: 100;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    .toast.error {
+      border-color: rgba(239, 68, 68, 0.45);
+      background: #2b181c;
+      color: #fecaca;
+    }
+
+    /* Discovery Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(4, 6, 10, 0.72);
+      backdrop-filter: blur(8px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 90;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal {
+      width: 100%;
+      max-width: 440px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-lg);
+      padding: 20px;
+      box-shadow: 0 30px 80px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .modal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .modal-title {
+      font-size: 16px;
+      font-weight: 600;
+      margin: 0;
+    }
+
+    .modal-sub {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .close-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text-muted);
+      font-size: 18px;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .close-btn:hover {
+      color: var(--text);
+      background: var(--surface-3);
+    }
+
+    .device-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-height: 280px;
+      overflow-y: auto;
+    }
+
+    .device-card {
+      appearance: none;
+      width: 100%;
+      text-align: left;
+      font-family: inherit;
+      color: inherit;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: var(--radius-md);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
+    }
+
+    .device-card:hover {
+      background: var(--surface-3);
+      border-color: var(--border-strong);
+    }
+
+    .device-card:active {
+      transform: scale(0.985);
+    }
+
+    .device-card:disabled {
+      opacity: 0.65;
+      cursor: wait;
+    }
+
+    .device-card.current {
+      border-color: rgba(59, 130, 246, 0.55);
+      background: rgba(59, 130, 246, 0.09);
+    }
+
+    .device-action {
+      flex-shrink: 0;
+      padding: 6px 12px;
+      border-radius: var(--radius-sm);
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--accent);
+      color: #fff;
+    }
+
+    .device-action.switch {
+      background: var(--surface-3);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+    }
+
+    .device-action.active {
+      background: rgba(34, 197, 94, 0.18);
+      color: #86efac;
+      border: 1px solid rgba(34, 197, 94, 0.35);
+    }
+
+    .device-meta {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .device-name {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .device-details {
+      font-size: 12px;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .mini-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 600;
+      background: rgba(255, 255, 255, 0.07);
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .mini-pill.on {
+      background: rgba(34, 197, 94, 0.16);
+      color: #86efac;
+    }
+
+    .mini-pill.paired {
+      background: var(--accent-soft);
+      color: #93c5fd;
+    }
+
+    .scan-state {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 26px 12px;
+      color: var(--text-muted);
+      font-size: 13px;
+      text-align: center;
+    }
+
+    .spinner {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      border: 2px solid rgba(255, 255, 255, 0.14);
+      border-top-color: var(--accent);
+      animation: spin 0.75s linear infinite;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .pair-banner {
+      display: none;
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--accent-soft);
+      border: 1px solid rgba(59, 130, 246, 0.35);
+      color: #bfdbfe;
+      font-size: 13px;
+      line-height: 1.4;
+    }
+
+    .pair-banner.show {
+      display: block;
+    }
+
+    .manual-row {
+      display: flex;
+      gap: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+    }
+
+    .manual-row .text-input {
+      height: 38px;
+      font-size: 13px;
+    }
+
+    .manual-row .send-btn {
+      height: 38px;
+      padding: 0 14px;
+      font-size: 12px;
+    }
+
+    .btn-sm {
+      height: 34px;
+      padding: 0 14px;
+      border-radius: var(--radius-sm);
+      border: none;
+      background: var(--accent);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .btn-sm:hover { opacity: 0.92; }
+    .btn-sm:disabled { opacity: 0.5; cursor: wait; }
+
+    .btn-sm.ghost {
+      background: var(--surface-3);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="top-bar">
+      <button type="button" id="statusPill" class="status-pill" title="Switch Samsung TV">
+        <span class="status-dot"></span>
+        <span id="statusText">Connecting to TV…</span>
+        <svg class="pill-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+      </button>
+      <div class="top-actions">
+        <button id="findBtn" class="icon-btn" title="Scan Nearby TVs">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          Find TVs
+        </button>
+        <button id="pairBtn" class="icon-btn" style="display:none;border-color:rgba(59,130,246,0.45);background:var(--accent-soft);color:#93c5fd;" title="Pair & Save Trusted Token">
+          Pair TV
+        </button>
+        <button class="icon-btn" data-key="KEY_HOME" title="Home (H)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+          Home
+        </button>
+        <button id="powerBtn" class="icon-btn power" title="Power Toggle">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+          Power
+        </button>
+      </div>
+    </header>
+
+    <main class="grid">
+      <!-- Left Column: D-Pad + Volume & Playback -->
+      <div class="col">
+        <section class="card">
+          <div class="card-header">
+            <span class="card-title">Navigation</span>
+          </div>
+          <div class="dpad-wrap">
+            <div class="dpad">
+              <button class="dpad-btn dpad-up" data-key="KEY_UP" title="Up">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
+              </button>
+              <button class="dpad-btn dpad-down" data-key="KEY_DOWN" title="Down">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+              </button>
+              <button class="dpad-btn dpad-left" data-key="KEY_LEFT" title="Left">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+              </button>
+              <button class="dpad-btn dpad-right" data-key="KEY_RIGHT" title="Right">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+              </button>
+              <button class="dpad-ok" data-key="KEY_ENTER" title="OK / Enter">OK</button>
+            </div>
+
+            <div class="nav-row">
+              <button class="pill-btn" data-key="KEY_RETURN" title="Back (Esc / Backspace)">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+                Back
+              </button>
+              <button class="pill-btn" data-key="KEY_MENU" title="Menu / Settings">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                Settings
+              </button>
+              <button class="pill-btn" data-key="KEY_SOURCE" title="Source">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                Source
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <span class="card-title">Volume &amp; Playback</span>
+            <span id="volValue" class="vol-badge">20</span>
+          </div>
+          <div class="vol-controls">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+            <input id="volSlider" type="range" min="0" max="100" value="20" aria-label="Volume" />
+          </div>
+          <div class="vol-buttons">
+            <button class="pill-btn" data-key="KEY_VOLDOWN" title="Volume Down (-)">Vol −</button>
+            <button class="pill-btn" data-key="KEY_MUTE" title="Mute (M)">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+              Mute
+            </button>
+            <button class="pill-btn" data-key="KEY_VOLUP" title="Volume Up (+)">Vol +</button>
+          </div>
+          <div class="playback-row">
+            <button class="pill-btn" data-key="KEY_REWIND" title="Rewind">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 19 2 12 11 5 11 19"/><polygon points="22 19 13 12 22 5 22 19"/></svg>
+            </button>
+            <button class="pill-btn" data-key="KEY_PLAY" title="Play">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            </button>
+            <button class="pill-btn" data-key="KEY_PAUSE" title="Pause">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            </button>
+            <button class="pill-btn" data-key="KEY_FF" title="Fast Forward">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 19 22 12 13 5 13 19"/><polygon points="2 19 11 12 2 5 2 19"/></svg>
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <!-- Right Column: Trackpad + Text Input + Quick Apps -->
+      <div class="col">
+        <section class="card">
+          <div class="card-header">
+            <span class="card-title">Trackpad</span>
+            <div class="seg-group" id="sensGroup" title="Cursor Sensitivity">
+              <button class="seg-btn" data-sens="1">1×</button>
+              <button class="seg-btn active" data-sens="1.6">1.6×</button>
+              <button class="seg-btn" data-sens="2.5">2.5×</button>
+            </div>
+          </div>
+          <div id="trackpad" class="trackpad">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.65"><path d="M5 3l14 9-7 2-3 7z"/></svg>
+            <div>Drag to move cursor</div>
+            <div class="trackpad-hint">Click / tap to select</div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <span class="card-title">Text Input</span>
+          </div>
+          <form id="textForm" class="text-form">
+            <input
+              id="textInput"
+              class="text-input"
+              type="text"
+              placeholder="Type text for TV search…"
+              autocomplete="off"
+            />
+            <button type="submit" class="send-btn">Send</button>
+          </form>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <span class="card-title">Quick Apps</span>
+          </div>
+          <div id="appsGrid" class="apps-grid"></div>
+        </section>
+      </div>
+    </main>
+
+    <footer class="shortcuts">
+      <span><span class="kbd">↑↓←→</span>Navigate</span>
+      <span><span class="kbd">Enter</span>OK</span>
+      <span><span class="kbd">Esc</span>/<span class="kbd">⌫</span>Back</span>
+      <span><span class="kbd">+</span>/<span class="kbd">−</span>Volume</span>
+      <span><span class="kbd">M</span>Mute</span>
+      <span><span class="kbd">H</span>Home</span>
+    </footer>
+  </div>
+
+  <!-- Nearby TVs Modal -->
+  <div id="discoverModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="discoverTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <div>
+          <h2 id="discoverTitle" class="modal-title">Samsung TVs</h2>
+          <div id="discoverSub" class="modal-sub">Tap a TV to switch or pair</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button id="rescanBtn" class="btn-sm ghost">Rescan</button>
+          <button id="closeModalBtn" class="close-btn" aria-label="Close">&times;</button>
+        </div>
+      </div>
+
+      <div id="pairBanner" class="pair-banner"></div>
+      <div id="deviceList" class="device-list"></div>
+
+      <form id="manualIpForm" class="manual-row">
+        <input
+          id="manualIpInput"
+          class="text-input"
+          type="text"
+          placeholder="Or enter TV IP (e.g. 192.168.1.6)"
+          autocomplete="off"
+        />
+        <button type="submit" class="send-btn">Pair IP</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    // =========================================================================
+    // Quick App Launcher Config — edit or add Tizen app IDs here
+    // =========================================================================
+    const APP_CONFIG = [
+      { name: "YouTube", appId: "111299001912", short: "YT", color: "#dc2626" },
+      { name: "Netflix", appId: "3201907018807", short: "N", color: "#b91c1c" },
+      { name: "Prime Video", appId: "3201910019365", short: "P", color: "#0284c7" },
+      { name: "Disney+", appId: "3201901017640", short: "D+", color: "#1d4ed8" },
+      { name: "Spotify", appId: "3201606009684", short: "S", color: "#16a34a" },
+      { name: "Apple TV", appId: "3201807016597", short: "TV", color: "#374151" },
+    ];
+
+    const discoverSub = document.getElementById("discoverSub");
+    const statusPill = document.getElementById("statusPill");
+    const statusText = document.getElementById("statusText");
+    const findBtn = document.getElementById("findBtn");
+    const pairBtn = document.getElementById("pairBtn");
+    const discoverModal = document.getElementById("discoverModal");
+    const closeModalBtn = document.getElementById("closeModalBtn");
+    const rescanBtn = document.getElementById("rescanBtn");
+    const deviceList = document.getElementById("deviceList");
+    const pairBanner = document.getElementById("pairBanner");
+    const manualIpForm = document.getElementById("manualIpForm");
+    const manualIpInput = document.getElementById("manualIpInput");
+    const toastEl = document.getElementById("toast");
+    const volSlider = document.getElementById("volSlider");
+    const volValue = document.getElementById("volValue");
+    const textForm = document.getElementById("textForm");
+    const textInput = document.getElementById("textInput");
+    const appsGrid = document.getElementById("appsGrid");
+    const trackpad = document.getElementById("trackpad");
+
+    let toastTimer = null;
+    function showToast(msg, isError = false) {
+      toastEl.textContent = msg;
+      toastEl.className = "toast show" + (isError ? " error" : "");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toastEl.classList.remove("show");
+      }, 2400);
+    }
+
+    let lastConnected = false;
+    let lastIp = "192.168.1.6";
+    let lastName = "";
+    let lastPaired = undefined;
+
+    function setConnectionState(connected, ip = undefined, paired = undefined, name = undefined) {
+      if (typeof connected === "boolean") lastConnected = connected;
+      if (ip !== undefined) lastIp = ip;
+      if (paired !== undefined) lastPaired = paired;
+      if (name !== undefined) lastName = name;
+      const label = lastName || lastIp;
+      statusPill.classList.toggle("connected", lastConnected);
+      statusPill.classList.toggle("offline", !lastConnected);
+      statusPill.title = `${lastIp}`;
+      if (lastPaired === false) {
+        statusText.textContent = `Not Paired · ${label}`;
+        pairBtn.style.display = "inline-flex";
+      } else {
+        statusText.textContent = lastConnected ? `Connected · ${label}` : `Offline · ${label}`;
+        if (lastPaired === true) pairBtn.style.display = "none";
+      }
+    }
+
+    async function pairDevice(payload = {}, displayName = "") {
+      const target = displayName || payload.name || payload.ip || lastName || lastIp;
+      pairBanner.textContent = `Waiting for approval on ${target}… Press "Allow" for "cunol!" on your TV remote (30s).`;
+      pairBanner.classList.add("show");
+      pairBtn.disabled = true;
+      pairBtn.textContent = "Check TV…";
+      showToast(`Approve "cunol!" on ${target} within 30s`);
+
+      const res = await postJSON("/api/pair", payload);
+      pairBtn.disabled = false;
+      pairBtn.textContent = "Pair TV";
+
+      if (res.ok) {
+        pairBanner.classList.remove("show");
+        setConnectionState(true, res.ip || lastIp, res.paired, res.name || lastName);
+        showToast(`Connected to ${res.name || res.ip} — good to go!`);
+        closeDiscoverModal();
+      } else {
+        pairBanner.textContent = res.error || "Pairing failed or timed out — try again.";
+      }
+      return res;
+    }
+
+    pairBtn.addEventListener("click", () => {
+      pairDevice({}, lastName || lastIp);
+    });
+
+    function openDiscoverModal() {
+      discoverModal.classList.add("open");
+      pairBanner.classList.remove("show");
+      scanNearbyTVs();
+    }
+
+    function closeDiscoverModal() {
+      discoverModal.classList.remove("open");
+    }
+
+    findBtn.addEventListener("click", openDiscoverModal);
+    statusPill.addEventListener("click", openDiscoverModal);
+    closeModalBtn.addEventListener("click", closeDiscoverModal);
+    rescanBtn.addEventListener("click", scanNearbyTVs);
+    discoverModal.addEventListener("click", (e) => {
+      if (e.target === discoverModal) closeDiscoverModal();
+    });
+
+    function escapeHtml(str) {
+      return String(str || "").replace(/[&<>"']/g, (c) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+      }[c]));
+    }
+
+    function renderDeviceList(devices) {
+      if (!devices.length) {
+        deviceList.innerHTML = `<div class="scan-state">No Samsung TVs found yet.<br>Make sure the TV is turned on and on the same Wi-Fi/LAN, or enter its IP below.</div>`;
+        return;
+      }
+      deviceList.innerHTML = "";
+      devices.forEach((d) => {
+        const card = document.createElement("button");
+        card.type = "button";
+        card.className = "device-card" + (d.current ? " current" : "");
+        const powerPill = d.power_state === "on"
+          ? `<span class="mini-pill on">On</span>`
+          : d.power_state === "saved"
+            ? `<span class="mini-pill">Saved</span>`
+            : `<span class="mini-pill">${escapeHtml(d.power_state)}</span>`;
+        const pairedPill = d.paired ? `<span class="mini-pill paired">Paired</span>` : "";
+        let actionLabel = "Pair";
+        let actionClass = "device-action";
+        if (d.current && lastConnected) {
+          actionLabel = "Active";
+          actionClass = "device-action active";
+        } else if (d.paired) {
+          actionLabel = "Switch";
+          actionClass = "device-action switch";
+        }
+        card.innerHTML = `
+          <div class="device-meta">
+            <div class="device-name">${escapeHtml(d.name)}</div>
+            <div class="device-details">
+              <span>${escapeHtml(d.model)}</span>
+              ${powerPill}
+              ${pairedPill}
+            </div>
+          </div>
+          <span class="${actionClass}">${actionLabel}</span>
+        `;
+        card.title = `${d.name} (${d.ip})`;
+        card.addEventListener("click", async () => {
+          const allCards = deviceList.querySelectorAll(".device-card");
+          allCards.forEach((c) => (c.disabled = true));
+          const badge = card.querySelector(".device-action");
+          const prevLabel = badge.textContent;
+          badge.textContent = d.paired ? "Connecting…" : "Pairing…";
+
+          if (d.paired) {
+            const res = await postJSON("/api/select", {
+              ip: d.ip,
+              port: d.port,
+              name: d.name,
+              model: d.model,
+              id: d.id,
+            });
+            if (res.ok) {
+              setConnectionState(true, res.ip || d.ip, true, res.name || d.name);
+              showToast(`Controlling ${res.name || d.name}`);
+              closeDiscoverModal();
+              return;
+            }
+            if (res.needs_pair) {
+              await pairDevice(
+                { ip: d.ip, port: d.port, name: d.name, model: d.model, id: d.id },
+                d.name
+              );
+            }
+          } else {
+            await pairDevice(
+              { ip: d.ip, port: d.port, name: d.name, model: d.model, id: d.id },
+              d.name
+            );
+          }
+
+          allCards.forEach((c) => (c.disabled = false));
+          badge.textContent = prevLabel;
+        });
+        deviceList.appendChild(card);
+      });
+    }
+
+    async function scanNearbyTVs() {
+      rescanBtn.disabled = true;
+      discoverSub.textContent = "Scanning your local network…";
+      let showedSaved = false;
+      try {
+        const savedRes = await fetch("/api/devices");
+        const savedData = await savedRes.json();
+        const saved = Array.isArray(savedData.devices) ? savedData.devices : [];
+        if (saved.length) {
+          renderDeviceList(saved);
+          showedSaved = true;
+        }
+      } catch (_) {}
+
+      if (!showedSaved) {
+        deviceList.innerHTML = `<div class="scan-state"><div class="spinner"></div><div>Scanning local network for Samsung TVs…</div></div>`;
+      }
+
+      try {
+        const res = await fetch("/api/discover");
+        const data = await res.json();
+        const devices = Array.isArray(data.devices) ? data.devices : [];
+        renderDeviceList(devices);
+        discoverSub.textContent = devices.length
+          ? `${devices.length} TV${devices.length === 1 ? "" : "s"} available — tap to control`
+          : "Tap a TV to switch or pair";
+      } catch (err) {
+        if (!showedSaved) {
+          deviceList.innerHTML = `<div class="scan-state">Scan failed — is the backend running?</div>`;
+        }
+        discoverSub.textContent = "Scan failed — showing saved TVs";
+      } finally {
+        rescanBtn.disabled = false;
+      }
+    }
+
+    manualIpForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const ip = manualIpInput.value.trim();
+      if (!ip) return;
+      await pairDevice({ ip }, ip);
+    });
+
+    async function postJSON(url, body) {
+      try {
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const data = await res.json();
+        if (typeof data.connected === "boolean" || typeof data.paired === "boolean") {
+          setConnectionState(data.connected, data.ip, data.paired, data.name);
+        }
+        if (!res.ok || !data.ok) {
+          showToast(data.error || "Command failed", true);
+        }
+        return data;
+      } catch (err) {
+        showToast("Backend unreachable", true);
+        return { ok: false };
+      }
+    }
+
+    async function sendKey(key) {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "key", key }));
+        return;
+      }
+      await postJSON("/api/key", { key, times: 1 });
+    }
+
+    // Bind all [data-key] buttons
+    document.querySelectorAll("[data-key]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        sendKey(btn.dataset.key);
+      });
+    });
+
+    // Power toggle
+    document.getElementById("powerBtn").addEventListener("click", async () => {
+      const res = await postJSON("/api/power", { action: "toggle" });
+      if (res.ok) showToast("Power signal sent");
+    });
+
+    // Volume slider (debounced for SmartThings CLI)
+    let volTimer = null;
+    async function commitVolume(val) {
+      const res = await postJSON("/api/volume", { volume: Number(val) });
+      if (res.ok) showToast(`Volume ${val}`);
+    }
+
+    volSlider.addEventListener("input", (e) => {
+      const val = e.target.value;
+      volValue.textContent = val;
+      clearTimeout(volTimer);
+      volTimer = setTimeout(() => commitVolume(val), 250);
+    });
+
+    volSlider.addEventListener("change", (e) => {
+      clearTimeout(volTimer);
+      commitVolume(e.target.value);
+    });
+
+    // Text input
+    textForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const text = textInput.value;
+      if (!text) return;
+      const res = await postJSON("/api/text", { text });
+      if (res.ok) {
+        textInput.value = "";
+        showToast("Text sent");
+      }
+    });
+
+    // Quick Apps
+    APP_CONFIG.forEach((app) => {
+      const btn = document.createElement("button");
+      btn.className = "app-btn";
+      btn.innerHTML = `
+        <span class="app-badge" style="background:${app.color}">${app.short}</span>
+        <span>${app.name}</span>
+      `;
+      btn.addEventListener("click", async () => {
+        showToast(`Launching ${app.name}…`);
+        const res = await postJSON("/api/app", { app_id: app.appId });
+        if (res.ok) showToast(`Launched ${app.name}`);
+      });
+      appsGrid.appendChild(btn);
+    });
+
+    // Trackpad Mode
+    let sensitivity = 1.6;
+    document.querySelectorAll("#sensGroup .seg-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#sensGroup .seg-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        sensitivity = parseFloat(btn.dataset.sens);
+      });
+    });
+
+    let dragging = false;
+    let movedDist = 0;
+    let lastX = 0;
+    let lastY = 0;
+    let pendingDx = 0;
+    let pendingDy = 0;
+    let rafPending = false;
+
+    function flushCursor() {
+      rafPending = false;
+      const dx = Math.round(pendingDx);
+      const dy = Math.round(pendingDy);
+      pendingDx -= dx;
+      pendingDy -= dy;
+      if (dx === 0 && dy === 0) return;
+
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "move", dx, dy }));
+      } else {
+        postJSON("/api/cursor", { dx, dy });
+      }
+    }
+
+    trackpad.addEventListener("pointerdown", (e) => {
+      dragging = true;
+      movedDist = 0;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      trackpad.classList.add("active");
+      trackpad.setPointerCapture(e.pointerId);
+    });
+
+    trackpad.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      const rawDx = e.clientX - lastX;
+      const rawDy = e.clientY - lastY;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      movedDist += Math.hypot(rawDx, rawDy);
+      pendingDx += rawDx * sensitivity;
+      pendingDy += rawDy * sensitivity;
+      if (!rafPending) {
+        rafPending = true;
+        requestAnimationFrame(flushCursor);
+      }
+    });
+
+    function endTrackpad(e) {
+      if (!dragging) return;
+      dragging = false;
+      trackpad.classList.remove("active");
+      if (trackpad.hasPointerCapture(e.pointerId)) {
+        trackpad.releasePointerCapture(e.pointerId);
+      }
+      if (movedDist < 5) {
+        sendKey("KEY_ENTER");
+      }
+    }
+
+    trackpad.addEventListener("pointerup", endTrackpad);
+    trackpad.addEventListener("pointercancel", endTrackpad);
+
+    // Global Keyboard Shortcuts (when text box is not focused)
+    const KEY_MAP = {
+      ArrowUp: "KEY_UP",
+      ArrowDown: "KEY_DOWN",
+      ArrowLeft: "KEY_LEFT",
+      ArrowRight: "KEY_RIGHT",
+      Enter: "KEY_ENTER",
+      Escape: "KEY_RETURN",
+      Backspace: "KEY_RETURN",
+      "+": "KEY_VOLUP",
+      "=": "KEY_VOLUP",
+      "-": "KEY_VOLDOWN",
+      _: "KEY_VOLDOWN",
+      m: "KEY_MUTE",
+      M: "KEY_MUTE",
+      h: "KEY_HOME",
+      H: "KEY_HOME",
+    };
+
+    function flashButton(tvKey) {
+      const el = document.querySelector(`[data-key="${tvKey}"]`);
+      if (!el) return;
+      el.classList.add("active-flash");
+      setTimeout(() => el.classList.remove("active-flash"), 130);
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (discoverModal.classList.contains("open")) {
+        if (e.key === "Escape") closeDiscoverModal();
+        return;
+      }
+      const active = document.activeElement;
+      if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) {
+        if (e.key === "Escape") active.blur();
+        return;
+      }
+      const tvKey = KEY_MAP[e.key];
+      if (!tvKey) return;
+      e.preventDefault();
+      flashButton(tvKey);
+      sendKey(tvKey);
+    });
+
+    // WebSocket connection for low-latency trackpad & live TV status
+    let ws = null;
+    function connectWS() {
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      ws = new WebSocket(`${proto}://${location.host}/ws`);
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg.type === "status") {
+            setConnectionState(msg.connected, msg.ip, msg.paired, msg.name);
+          } else if (msg.type === "error") {
+            if (typeof msg.connected === "boolean" || typeof msg.paired === "boolean") {
+              setConnectionState(msg.connected, undefined, msg.paired);
+            }
+            if (msg.error) showToast(msg.error, true);
+          }
+        } catch (_) {}
+      };
+      ws.onclose = () => {
+        setTimeout(connectWS, 2000);
+      };
+    }
+
+    // Initial status fetch + WebSocket
+    fetch("/api/status")
+      .then((r) => r.json())
+      .then((d) => setConnectionState(d.connected, d.ip, d.paired, d.name))
+      .catch(() => setConnectionState(false));
+    connectWS();
+  </script>
+</body>
+</html>

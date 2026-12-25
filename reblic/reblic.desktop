@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Reblic
+Comment=Sleek dark-mode Samsung Tizen TV remote for Ubuntu
+Exec=/home/krishnanantha/hobby-projects/smarttttthings!/reblic/launch.sh
+Icon=reblic
+Terminal=false
+Type=Application
+Categories=AudioVideo;TV;
+Keywords=tv;samsung;remote;tizen;smartthings;
+StartupWMClass=dev.cunol.Reblic
